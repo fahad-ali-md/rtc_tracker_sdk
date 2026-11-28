@@ -19,7 +19,7 @@ From your own git repository:
 dependencies:
   rtc_tracker_sdk:
     git:
-      url: https://github.com/YOUR_ORG/rtc_tracker_sdk.git
+      url: https://github.com/fahad-ali-md/rtc_tracker_sdk.git
 ```
 
 If you are developing inside the RTC Tracker monorepo, use a local path dependency:
