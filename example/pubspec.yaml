@@ -1,0 +1,20 @@
+name: rtc_tracker_sdk_example
+description: Minimal example app for rtc_tracker_sdk.
+publish_to: none
+
+environment:
+  sdk: ^3.13.5
+  flutter: ">=3.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  rtc_tracker_sdk:
+    path: ..
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true

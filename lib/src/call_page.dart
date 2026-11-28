@@ -1,0 +1,357 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:livekit_client/livekit_client.dart';
+
+import 'client.dart';
+import 'config.dart';
+
+/// A ready-made call screen.
+///
+/// Supply only the configuration, room name and display name. The widget
+/// requests a token, connects to LiveKit, publishes camera/microphone, and
+/// renders all participants.
+class RtcCallPage extends StatefulWidget {
+  const RtcCallPage({
+    required this.config,
+    required this.roomName,
+    required this.displayName,
+    this.participantIdentity,
+    this.role = 'host',
+    this.roomType = 'default',
+    this.publishCamera = true,
+    this.publishMicrophone = true,
+    this.title = 'RTC call',
+    this.onDisconnected,
+    super.key,
+  });
+
+  final RtcConfiguration config;
+  final String roomName;
+  final String displayName;
+  final String? participantIdentity;
+  final String role;
+  final String roomType;
+  final bool publishCamera;
+  final bool publishMicrophone;
+  final String title;
+  final VoidCallback? onDisconnected;
+
+  @override
+  State<RtcCallPage> createState() => _RtcCallPageState();
+}
+
+class _RtcCallPageState extends State<RtcCallPage> {
+  late final RtcClient _client;
+  RtcSession? _session;
+  bool _busy = true;
+  Object? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _client = RtcClient(widget.config);
+    _connect();
+  }
+
+  Future<void> _connect() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final session = await _client.connect(
+        roomName: widget.roomName,
+        participantName: widget.displayName,
+        participantIdentity: widget.participantIdentity,
+        role: widget.role,
+        roomType: widget.roomType,
+        publishCamera: widget.publishCamera,
+        publishMicrophone: widget.publishMicrophone,
+      );
+      if (!mounted) {
+        unawaited(session.close());
+        return;
+      }
+      session.listener.on<RoomDisconnectedEvent>((_) {
+        widget.onDisconnected?.call();
+        if (mounted) Navigator.of(context).maybePop();
+      });
+      setState(() {
+        _session = session;
+        _busy = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error;
+        _busy = false;
+      });
+    }
+  }
+
+  Future<void> _leave() async {
+    final session = _session;
+    if (session != null) await session.close();
+    if (mounted) Navigator.of(context).maybePop();
+  }
+
+  @override
+  void dispose() {
+    unawaited(_session?.close() ?? Future<void>.value());
+    _client.close();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = _session;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(session == null ? widget.title : 'Room: ${session.room.name}'),
+        actions: [
+          if (session != null)
+            IconButton(
+              onPressed: _leave,
+              icon: const Icon(Icons.call_end),
+              tooltip: 'Leave call',
+            ),
+        ],
+      ),
+      body: _buildBody(session),
+    );
+  }
+
+  Widget _buildBody(RtcSession? session) {
+    if (_busy) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.error_outline, color: Colors.red, size: 48),
+              const SizedBox(height: 12),
+              Text(
+                'Could not join the call',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _error.toString(),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: _connect,
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (session == null) {
+      return const Center(child: Text('Not connected.'));
+    }
+    return _RtcCallView(session: session);
+  }
+}
+
+class _RtcCallView extends StatefulWidget {
+  const _RtcCallView({required this.session});
+
+  final RtcSession session;
+
+  @override
+  State<_RtcCallView> createState() => _RtcCallViewState();
+}
+
+class _RtcCallViewState extends State<_RtcCallView> {
+  late final VoidCallback _roomListener;
+
+  @override
+  void initState() {
+    super.initState();
+    _roomListener = () {
+      if (mounted) setState(() {});
+    };
+    widget.session.room.addListener(_roomListener);
+  }
+
+  @override
+  void dispose() {
+    widget.session.room.removeListener(_roomListener);
+    super.dispose();
+  }
+
+  List<dynamic> get _participants {
+    final list = <dynamic>[];
+    final local = widget.session.room.localParticipant;
+    if (local != null) list.add(local);
+    list.addAll(widget.session.room.remoteParticipants.values);
+    return list;
+  }
+
+  TrackPublication? _publication(
+    dynamic participant,
+    TrackSource source, {
+    bool audio = false,
+  }) {
+    final publications = audio
+        ? participant.audioTrackPublications
+        : participant.videoTrackPublications;
+    for (final publication in publications) {
+      if (publication.source == source) return publication;
+    }
+    return null;
+  }
+
+  Future<void> _toggleLocalTrack(TrackSource source, {required bool audio}) async {
+    final local = widget.session.room.localParticipant;
+    if (local == null) return;
+    final publication = _publication(local, source, audio: audio);
+    if (publication is! LocalTrackPublication) return;
+    if (publication.muted) {
+      await publication.unmute();
+    } else {
+      await publication.mute();
+    }
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: GridView.count(
+        crossAxisCount: 2,
+        padding: const EdgeInsets.all(8),
+        mainAxisSpacing: 8,
+        crossAxisSpacing: 8,
+        children: [
+          for (final participant in _participants)
+            RtcParticipantTile(
+              participant: participant,
+              video: _publication(participant, TrackSource.camera),
+              audio: _publication(
+                participant,
+                TrackSource.microphone,
+                audio: true,
+              ),
+            ),
+        ],
+      ),
+      bottomNavigationBar: BottomAppBar(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              IconButton(
+                onPressed: () =>
+                    _toggleLocalTrack(TrackSource.microphone, audio: true),
+                icon: const Icon(Icons.mic),
+                tooltip: 'Toggle microphone',
+              ),
+              IconButton(
+                onPressed: () => _toggleLocalTrack(TrackSource.camera, audio: false),
+                icon: const Icon(Icons.videocam),
+                tooltip: 'Toggle camera',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Renders one participant's camera track and name.
+class RtcParticipantTile extends StatefulWidget {
+  const RtcParticipantTile({
+    required this.participant,
+    required this.video,
+    required this.audio,
+    super.key,
+  });
+
+  final dynamic participant;
+  final TrackPublication? video;
+  final TrackPublication? audio;
+
+  @override
+  State<RtcParticipantTile> createState() => _RtcParticipantTileState();
+}
+
+class _RtcParticipantTileState extends State<RtcParticipantTile> {
+  late final VoidCallback _listener;
+
+  @override
+  void initState() {
+    super.initState();
+    _listener = () {
+      if (mounted) setState(() {});
+    };
+    widget.participant.addListener(_listener);
+  }
+
+  @override
+  void dispose() {
+    widget.participant.removeListener(_listener);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final publication = widget.video;
+    final track = publication?.track;
+    final name = (widget.participant.name as String?)?.isNotEmpty ?? false
+        ? widget.participant.name as String
+        : widget.participant.identity as String;
+    final muted = widget.audio?.muted ?? true;
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        color: Colors.black,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (track is VideoTrack && publication != null && !publication.muted)
+              VideoTrackRenderer(track, renderMode: VideoRenderMode.auto)
+            else
+              const Center(
+                child: Icon(Icons.person, color: Colors.white54, size: 48),
+              ),
+            Positioned(
+              left: 8,
+              bottom: 8,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                color: Colors.black54,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      name,
+                      style: const TextStyle(color: Colors.white, fontSize: 12),
+                    ),
+                    const SizedBox(width: 6),
+                    Icon(
+                      muted ? Icons.mic_off : Icons.mic,
+                      color: Colors.white,
+                      size: 14,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
