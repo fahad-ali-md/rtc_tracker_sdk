@@ -1,13 +1,13 @@
 # rtc_tracker_sdk
 
-Flutter SDK for the RTC Tracker service. The app provides a project API key and the SDK handles:
+Flutter SDK for the RTC Tracker service. A production app provides an authenticated token callback; the SDK handles:
 
-1. `POST /api/token` with `Authorization: Bearer <project key>`.
+1. Calling the application's backend for a short-lived RTC token.
 2. Connecting to LiveKit with the returned token.
 3. Publishing camera/microphone.
 4. Rendering local and remote participants.
 
-Billing is **project-wide participant-minutes**, not rooms. One user for 3 minutes = 3 minutes used; two users for 3 minutes each = 6 minutes used. Rooms are unlimited while the budget remains.
+Billing is **project-wide active RTC time**. Two users connected together for 3 minutes use 3 project minutes. Concurrent rooms share the same timer, which pauses only when everyone disconnects. Rooms are unlimited while the budget remains.
 
 ## Install
 
@@ -58,16 +58,23 @@ import 'package:flutter/material.dart';
 import 'package:rtc_tracker_sdk/rtc_tracker_sdk.dart';
 
 final config = RtcConfiguration(
-  apiBase: 'https://174-138-29-150.sslip.io/api',
-  livekitUrl: 'wss://livekit.174-138-29-150.sslip.io',
-  projectKey: 'rtc_project_...',
+  apiBase: 'https://primertc.io/api',
+  livekitUrl: 'wss://livekit.primertc.io',
 );
+
+// Implement using your app's authenticated HTTP client. Your backend authorizes
+// the user, room and role, then calls the tracker using its private project key.
+Future<RtcTokenResult> issueToken(RtcTokenRequest request) async {
+  final json = await authenticatedAppApi.requestRtcToken(request.toJson());
+  return RtcTokenResult.fromJson(json);
+}
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(MaterialApp(
     home: RtcCallPage(
       config: config,
+      tokenProvider: issueToken,
       roomName: 'demo-room',
       displayName: 'Alice',
     ),
@@ -82,7 +89,7 @@ The page requests camera/microphone permission, gets a token, joins the room, an
 If you want your own UI:
 
 ```dart
-final client = RtcClient(config);
+final client = RtcClient(config, tokenProvider: issueToken);
 
 final result = await client.requestToken(RtcTokenRequest(
   roomName: 'demo-room',
@@ -91,7 +98,6 @@ final result = await client.requestToken(RtcTokenRequest(
   role: 'host',
 ));
 
-print(result.token);
 print(result.minuteBudget);
 print(result.minutesLeft);
 
@@ -105,7 +111,24 @@ await session.close();
 client.close();
 ```
 
-`requestToken` uses only the project key in the `Authorization` header. The tracker's origin guard prevents public browser clients from calling `/api/token` directly with a project key; use a trusted backend for public web apps.
+`authenticatedAppApi` above represents your own authenticated application client;
+the SDK does not create a public token endpoint or decide who may join. Your
+backend must derive identity and permissions from the authenticated session and
+enforce project active-time budgets through the tracker. Never trust a
+client-supplied host role without authorization.
+
+The optional legacy `projectKey` configuration still sends `Authorization: Bearer`
+to the tracker for trusted test tools. A token provider takes precedence, and a
+provider failure never falls back to a project credential.
+
+## Media efficiency and cleanup
+
+Rooms enable `adaptiveStream` and `dynacast` by default. Visible renderer bounds
+inform subscribed video quality; unused video layers can stop publishing. Audio
+subscriptions are not automatically muted by this policy. Camera and microphone
+publication remain explicit options; use `publishCamera: false` for audio rooms.
+The call grid builds tiles lazily. Repeated `session.close()` calls share one
+cleanup future. Custom `RoomOptions` and low-level `ConnectOptions` remain available.
 
 ## Platform setup
 
@@ -126,7 +149,10 @@ Add `NSCameraUsageDescription` and `NSMicrophoneUsageDescription` to `ios/Runner
 
 ## Security note
 
-A project key embedded in a mobile/desktop binary can be extracted. For production customer-facing apps, fetch the key from the customer's own backend at runtime and pass it to `RtcConfiguration`. Hardcoding is acceptable only for trusted first-party test apps.
+A project key embedded in or delivered to a customer device can be extracted.
+Keep it on your backend. Return only authorized, short-lived participant tokens
+to the app, and do not log tokens. The example starts without requesting media
+permissions and accepts an injected `RtcTokenProvider` before joining.
 
 ## Tests
 

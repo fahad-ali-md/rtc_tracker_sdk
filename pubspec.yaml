@@ -1,5 +1,5 @@
 name: rtc_tracker_sdk
-description: Flutter SDK for the RTC Tracker service. Supply a project API key, request a token, and join LiveKit rooms with audio/video.
+description: Flutter SDK for RTC Tracker. Use backend-issued tokens and adaptive LiveKit audio/video rooms.
 version: 0.1.0
 repository: https://github.com/fahad-ali-md/livekit-project
 

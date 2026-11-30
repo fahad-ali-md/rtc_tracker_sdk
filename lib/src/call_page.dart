@@ -23,6 +23,8 @@ class RtcCallPage extends StatefulWidget {
     this.publishMicrophone = true,
     this.title = 'RTC call',
     this.onDisconnected,
+    this.tokenProvider,
+    this.roomOptions = const RoomOptions(adaptiveStream: true, dynacast: true),
     super.key,
   });
 
@@ -36,6 +38,8 @@ class RtcCallPage extends StatefulWidget {
   final bool publishMicrophone;
   final String title;
   final VoidCallback? onDisconnected;
+  final RtcTokenProvider? tokenProvider;
+  final RoomOptions roomOptions;
 
   @override
   State<RtcCallPage> createState() => _RtcCallPageState();
@@ -50,7 +54,11 @@ class _RtcCallPageState extends State<RtcCallPage> {
   @override
   void initState() {
     super.initState();
-    _client = RtcClient(widget.config);
+    _client = RtcClient(
+      widget.config,
+      tokenProvider: widget.tokenProvider,
+      roomOptions: widget.roomOptions,
+    );
     _connect();
   }
 
@@ -108,7 +116,9 @@ class _RtcCallPageState extends State<RtcCallPage> {
     final session = _session;
     return Scaffold(
       appBar: AppBar(
-        title: Text(session == null ? widget.title : 'Room: ${session.room.name}'),
+        title: Text(
+          session == null ? widget.title : 'Room: ${session.room.name}',
+        ),
         actions: [
           if (session != null)
             IconButton(
@@ -140,15 +150,9 @@ class _RtcCallPageState extends State<RtcCallPage> {
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               const SizedBox(height: 8),
-              Text(
-                _error.toString(),
-                textAlign: TextAlign.center,
-              ),
+              Text(_error.toString(), textAlign: TextAlign.center),
               const SizedBox(height: 16),
-              FilledButton(
-                onPressed: _connect,
-                child: const Text('Retry'),
-              ),
+              FilledButton(onPressed: _connect, child: const Text('Retry')),
             ],
           ),
         ),
@@ -210,7 +214,10 @@ class _RtcCallViewState extends State<_RtcCallView> {
     return null;
   }
 
-  Future<void> _toggleLocalTrack(TrackSource source, {required bool audio}) async {
+  Future<void> _toggleLocalTrack(
+    TrackSource source, {
+    required bool audio,
+  }) async {
     final local = widget.session.room.localParticipant;
     if (local == null) return;
     final publication = _publication(local, source, audio: audio);
@@ -225,24 +232,29 @@ class _RtcCallViewState extends State<_RtcCallView> {
 
   @override
   Widget build(BuildContext context) {
+    final participants = _participants;
     return Scaffold(
-      body: GridView.count(
-        crossAxisCount: 2,
+      body: GridView.builder(
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+        ),
         padding: const EdgeInsets.all(8),
-        mainAxisSpacing: 8,
-        crossAxisSpacing: 8,
-        children: [
-          for (final participant in _participants)
-            RtcParticipantTile(
-              participant: participant,
-              video: _publication(participant, TrackSource.camera),
-              audio: _publication(
-                participant,
-                TrackSource.microphone,
-                audio: true,
-              ),
+        itemCount: participants.length,
+        itemBuilder: (context, index) {
+          final participant = participants[index];
+          return RtcParticipantTile(
+            key: ValueKey(participant.identity),
+            participant: participant,
+            video: _publication(participant, TrackSource.camera),
+            audio: _publication(
+              participant,
+              TrackSource.microphone,
+              audio: true,
             ),
-        ],
+          );
+        },
       ),
       bottomNavigationBar: BottomAppBar(
         child: Padding(
@@ -257,7 +269,8 @@ class _RtcCallViewState extends State<_RtcCallView> {
                 tooltip: 'Toggle microphone',
               ),
               IconButton(
-                onPressed: () => _toggleLocalTrack(TrackSource.camera, audio: false),
+                onPressed: () =>
+                    _toggleLocalTrack(TrackSource.camera, audio: false),
                 icon: const Icon(Icons.videocam),
                 tooltip: 'Toggle camera',
               ),
@@ -320,7 +333,9 @@ class _RtcParticipantTileState extends State<RtcParticipantTile> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (track is VideoTrack && publication != null && !publication.muted)
+            if (track is VideoTrack &&
+                publication != null &&
+                !publication.muted)
               VideoTrackRenderer(track, renderMode: VideoRenderMode.auto)
             else
               const Center(

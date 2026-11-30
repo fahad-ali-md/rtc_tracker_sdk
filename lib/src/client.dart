@@ -8,6 +8,12 @@ import 'package:permission_handler/permission_handler.dart';
 import 'config.dart';
 import 'models.dart';
 
+/// Calls your authenticated application backend for a short-lived RTC token.
+/// The backend must authorize the room, identity and role before minting it.
+typedef RtcTokenProvider = Future<RtcTokenResult> Function(
+  RtcTokenRequest request,
+);
+
 /// An active LiveKit room session created by [RtcClient.connect].
 class RtcSession {
   RtcSession({
@@ -20,31 +26,61 @@ class RtcSession {
   final EventsListener<RoomEvent> listener;
   final RtcTokenResult tokenResult;
 
-  Future<void> close() async {
-    await listener.dispose();
-    await room.disconnect();
-    await room.dispose();
+  Future<void>? _closing;
+
+  Future<void> close() => _closing ??= _close();
+
+  Future<void> _close() async {
+    try {
+      await listener.dispose();
+    } finally {
+      try {
+        await room.disconnect();
+      } finally {
+        await room.dispose();
+      }
+    }
   }
 }
 
 /// Main entry point for requesting tokens and joining rooms.
 class RtcClient {
-  RtcClient(this.config, {http.Client? httpClient})
-      : _http = httpClient ?? http.Client();
+  RtcClient(
+    this.config, {
+    http.Client? httpClient,
+    this.tokenProvider,
+    this.roomOptions = const RoomOptions(adaptiveStream: true, dynacast: true),
+    this.connectOptions = const ConnectOptions(autoSubscribe: true),
+  }) : _http = httpClient ?? http.Client();
 
   final RtcConfiguration config;
   final http.Client _http;
+  final RtcTokenProvider? tokenProvider;
+  final RoomOptions roomOptions;
+  final ConnectOptions connectOptions;
 
-  /// Requests a LiveKit token from the tracker using the project key.
-  ///
-  /// The project key is sent server-to-server style as a Bearer token. It is
-  /// never placed in the request body.
+  /// Calls the application's token provider. Project-key authentication is
+  /// retained for trusted test tools; production apps should use a provider.
   Future<RtcTokenResult> requestToken(RtcTokenRequest request) async {
+    final provider = tokenProvider;
+    if (provider != null) {
+      final result = await provider(request);
+      if (!result.success || result.token.isEmpty) {
+        throw const RtcSdkException('Token provider returned no valid token.');
+      }
+      return result;
+    }
+    final projectKey = config.projectKey;
+    if (projectKey == null) {
+      throw const RtcSdkException(
+        'Configure a tokenProvider that calls your application backend.',
+      );
+    }
     final response = await _http.post(
       config.tokenEndpoint,
       headers: <String, String>{
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer ${config.projectKey}',
+        'Authorization': 'Bearer $projectKey',
       },
       body: jsonEncode(request.toJson()),
     );
@@ -96,7 +132,9 @@ class RtcClient {
       if (publishCamera) permissions.add(Permission.camera);
       final statuses = await permissions.request();
       if (publishMicrophone && !statuses[Permission.microphone]!.isGranted) {
-        throw const RtcPermissionException('Microphone permission is required.');
+        throw const RtcPermissionException(
+          'Microphone permission is required.',
+        );
       }
       if (publishCamera && !statuses[Permission.camera]!.isGranted) {
         throw const RtcPermissionException('Camera permission is required.');
@@ -104,14 +142,14 @@ class RtcClient {
     }
 
     final tokenResult = await requestToken(request);
-    final room = Room();
+    final room = Room(roomOptions: roomOptions);
     final listener = room.createListener();
 
     try {
       await room.connect(
         config.livekitUrl.toString(),
         tokenResult.token,
-        connectOptions: const ConnectOptions(autoSubscribe: true),
+        connectOptions: connectOptions,
       );
 
       final local = room.localParticipant;
@@ -119,25 +157,31 @@ class RtcClient {
         throw const RtcSdkException('No local participant after connecting.');
       }
       if (publishMicrophone) {
-        final audio = await LocalAudioTrack.create();
+        final audio = await LocalAudioTrack.create(
+          roomOptions.defaultAudioCaptureOptions,
+        );
         await local.publishAudioTrack(audio);
       }
       if (publishCamera) {
-        final video = await LocalVideoTrack.createCameraTrack();
+        final video = await LocalVideoTrack.createCameraTrack(
+          roomOptions.defaultCameraCaptureOptions,
+        );
         await local.publishVideoTrack(video);
       }
     } catch (error) {
-      unawaited(listener.dispose());
-      unawaited(room.disconnect());
-      unawaited(room.dispose());
+      try {
+        await RtcSession(
+          room: room,
+          listener: listener,
+          tokenResult: tokenResult,
+        ).close();
+      } catch (_) {
+        // Preserve the original connection or publishing error.
+      }
       rethrow;
     }
 
-    return RtcSession(
-      room: room,
-      listener: listener,
-      tokenResult: tokenResult,
-    );
+    return RtcSession(room: room, listener: listener, tokenResult: tokenResult);
   }
 
   /// Closes the underlying HTTP client. Call when the SDK client is no longer

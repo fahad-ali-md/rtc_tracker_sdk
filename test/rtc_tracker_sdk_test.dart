@@ -1,7 +1,97 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:rtc_tracker_sdk/rtc_tracker_sdk.dart';
 
 void main() {
+  final request = RtcTokenRequest(roomName: 'demo', participantName: 'Alice');
+  final tokenJson = <String, dynamic>{
+    'success': true,
+    'token': 'short-lived-jwt',
+  };
+  RtcConfiguration config({String? key}) => RtcConfiguration(
+    apiBase: 'https://tracker.example/api',
+    livekitUrl: 'wss://media.example',
+    projectKey: key,
+  );
+
+  test(
+    'production token provider runs without a project key or tracker request',
+    () async {
+      final client = RtcClient(
+        config(),
+        httpClient: MockClient(
+          (_) async => throw StateError('Unexpected tracker request'),
+        ),
+        tokenProvider: (received) async {
+          expect(identical(received, request), isTrue);
+          return RtcTokenResult.fromJson(tokenJson);
+        },
+      );
+      addTearDown(client.close);
+      expect((await client.requestToken(request)).token, 'short-lived-jwt');
+    },
+  );
+
+  test('provider authorization failures propagate without using project credentials', () async {
+    final client = RtcClient(
+      config(key: 'rtc_project_private'),
+      httpClient: MockClient(
+        (_) async => throw StateError('Unexpected fallback'),
+      ),
+      tokenProvider: (_) async =>
+          throw const RtcApiException(403, 'Room access denied'),
+    );
+    addTearDown(client.close);
+    await expectLater(
+      client.requestToken(request),
+      throwsA(isA<RtcApiException>()),
+    );
+  });
+
+  test('missing provider and key fail before any network request', () async {
+    final client = RtcClient(
+      config(),
+      httpClient: MockClient(
+        (_) async => throw StateError('Unexpected network request'),
+      ),
+    );
+    addTearDown(client.close);
+    await expectLater(
+      client.requestToken(request),
+      throwsA(isA<RtcSdkException>()),
+    );
+  });
+
+  test('trusted legacy token requests retain Bearer authentication and budget errors', () async {
+    final client = RtcClient(
+      config(key: 'rtc_project_private'),
+      httpClient: MockClient((received) async {
+        expect(received.headers['Authorization'], 'Bearer rtc_project_private');
+        expect(jsonDecode(received.body)['roomName'], 'demo');
+        return http.Response(jsonEncode({'error': 'Budget exhausted'}), 401);
+      }),
+    );
+    addTearDown(client.close);
+    await expectLater(
+      client.requestToken(request),
+      throwsA(
+        isA<RtcApiException>()
+            .having((e) => e.statusCode, 'status', 401)
+            .having((e) => e.message, 'message', 'Budget exhausted'),
+      ),
+    );
+  });
+
+  test('configuration text never exposes project credentials', () {
+    expect(
+      config(key: 'rtc_project_private').toString(),
+      isNot(contains('rtc_project_')),
+    );
+  });
+
   test('builds a normalized token endpoint', () {
     final config = RtcConfiguration(
       apiBase: 'https://example.com/api///',
