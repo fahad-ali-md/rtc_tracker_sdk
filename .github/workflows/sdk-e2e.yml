@@ -1,0 +1,89 @@
+name: Flutter SDK E2E (mediasoup)
+
+# Dispatch-only device-adjacent test: headless Chrome with fake media devices
+# joins the LIVE production backend through the public Flutter SDK API. It
+# creates a short-lived project with the admin key, drives connect(expectedSize:60),
+# asserts session.plane == 'mediasoup', then disables the project. No server
+# changes are made.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-e2e
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    name: connect() → mediasoup plane
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ADMIN_KEY: ${{ secrets.RTC_ADMIN_KEY }}
+      API_BASE: https://primertc.io/api
+      LIVEKIT_URL: wss://livekit.primertc.io
+      ROOM: sdk-e2e-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+
+      - name: Verify Flutter and resolve packages
+        run: |
+          flutter --version
+          flutter pub get
+          flutter analyze integration_test/mediasoup_e2e.dart
+
+      - name: Create ephemeral test project
+        id: project
+        run: |
+          set -euo pipefail
+          test -n "$ADMIN_KEY" || { echo "RTC_ADMIN_KEY secret missing" >&2; exit 1; }
+          response=$(curl -fsS -X POST "$API_BASE/admin/projects" \
+            -H "Authorization: Bearer $ADMIN_KEY" \
+            -H 'Content-Type: application/json' \
+            -d '{"name":"SDK E2E (ephemeral)","expiresInDays":1,"minuteBudget":10}')
+          key=$(printf '%s' "$response" | jq -r '.credential.apiKey // .apiKey // empty')
+          pid=$(printf '%s' "$response" | jq -r '.project.id // .id // empty')
+          test -n "$key" || { echo "no apiKey in response" >&2; exit 1; }
+          test -n "$pid" || { echo "no project id in response" >&2; exit 1; }
+          echo "RTC_PROJECT_KEY=$key" >> "$GITHUB_ENV"
+          echo "RTC_PROJECT_ID=$pid" >> "$GITHUB_ENV"
+
+      - name: Drive headless Chrome through the SDK
+        run: |
+          set -euo pipefail
+          flutter drive \
+            --target=integration_test/mediasoup_e2e.dart \
+            -d chrome \
+            --web-browser-flag=--use-fake-device-for-media-stream \
+            --web-browser-flag=--use-fake-ui-for-media-stream \
+            --web-browser-flag=--autoplay-policy=no-user-gesture-required \
+            --dart-define=RTC_API_BASE="$API_BASE" \
+            --dart-define=RTC_LIVEKIT_URL="$LIVEKIT_URL" \
+            --dart-define=RTC_PROJECT_KEY="$RTC_PROJECT_KEY" \
+            --dart-define=RTC_ROOM="$ROOM" \
+            2>&1 | tee /tmp/sdk-e2e.log
+
+      - name: Disable ephemeral project
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -n "${RTC_PROJECT_ID:-}" ]; then
+            curl -fsS -X PATCH "$API_BASE/admin/projects/$RTC_PROJECT_ID" \
+              -H "Authorization: Bearer $ADMIN_KEY" \
+              -H 'Content-Type: application/json' \
+              -d '{"enabled":false}' >/dev/null || true
+          fi
+
+      - name: Upload E2E log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sdk-e2e-${{ github.run_id }}
+          path: /tmp/sdk-e2e.log
+          if-no-files-found: ignore
