@@ -1,11 +1,8 @@
 // Headless-Chrome E2E: the public backend decides the plane from expectedSize.
 // The workflow creates an ephemeral project and passes its key via dart-define.
 //
-//   flutter drive \
-//     --target=integration_test/mediasoup_e2e.dart \
+//   flutter test integration_test/mediasoup_e2e.dart \
 //     -d chrome \
-//     --web-browser-flag=--use-fake-device-for-media-stream \
-//     --web-browser-flag=--use-fake-ui-for-media-stream \
 //     --dart-define=RTC_API_BASE=https://primertc.io/api \
 //     --dart-define=RTC_LIVEKIT_URL=wss://livekit.primertc.io \
 //     --dart-define=RTC_PROJECT_KEY=... \

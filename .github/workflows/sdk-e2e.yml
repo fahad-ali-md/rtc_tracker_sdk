@@ -57,12 +57,24 @@ jobs:
       - name: Drive headless Chrome through the SDK
         run: |
           set -euo pipefail
-          flutter drive \
-            --target=integration_test/mediasoup_e2e.dart \
+          # flutter test runs the integration test file IN the browser (flutter
+          # drive's old test_driver entry point runs it on the host VM and
+          # rejects imports of dart:ui / package:flutter). Wrap Chrome so fake
+          # media flags are passed to the browser process.
+          real_chrome=$(command -v google-chrome || command -v chromium || command -v chromium-browser)
+          test -n "$real_chrome" || { echo "no chrome binary" >&2; exit 1; }
+          cat > /tmp/chrome-wrapper <<EOF
+          #!/usr/bin/env bash
+          exec "$real_chrome" \
+            --use-fake-device-for-media-stream \
+            --use-fake-ui-for-media-stream \
+            --autoplay-policy=no-user-gesture-required \
+            "\$@"
+          EOF
+          chmod +x /tmp/chrome-wrapper
+          export CHROME_BIN=/tmp/chrome-wrapper
+          flutter test integration_test/mediasoup_e2e.dart \
             -d chrome \
-            --web-browser-flag=--use-fake-device-for-media-stream \
-            --web-browser-flag=--use-fake-ui-for-media-stream \
-            --web-browser-flag=--autoplay-policy=no-user-gesture-required \
             --dart-define=RTC_API_BASE="$API_BASE" \
             --dart-define=RTC_LIVEKIT_URL="$LIVEKIT_URL" \
             --dart-define=RTC_PROJECT_KEY="$RTC_PROJECT_KEY" \
