@@ -1,12 +1,57 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show VoidCallback;
 
 import 'package:http/http.dart' as http;
 import 'package:livekit_client/livekit_client.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'config.dart';
+import 'mediasoup_session.dart';
 import 'models.dart';
+
+/// A connection that may be backed by either media plane.
+class RtcCallSession {
+  RtcCallSession._({this.livekit, this.mediasoup});
+
+  factory RtcCallSession.fromLiveKit(RtcSession session) =>
+      RtcCallSession._(livekit: session);
+  factory RtcCallSession.fromMediasoup(RtcMediasoupSession session) =>
+      RtcCallSession._(mediasoup: session);
+
+  final RtcSession? livekit;
+  final RtcMediasoupSession? mediasoup;
+
+  String get plane => mediasoup != null ? 'mediasoup' : 'livekit';
+  String get roomName => livekit?.room.name ?? mediasoup?.roomId ?? '';
+
+  void addListener(VoidCallback listener) {
+    final lk = livekit;
+    if (lk != null) {
+      lk.room.addListener(listener);
+      return;
+    }
+    mediasoup?.revision.addListener(listener);
+  }
+
+  void removeListener(VoidCallback listener) {
+    final lk = livekit;
+    if (lk != null) {
+      lk.room.removeListener(listener);
+      return;
+    }
+    mediasoup?.revision.removeListener(listener);
+  }
+
+  Future<void> close() async {
+    final lk = livekit;
+    if (lk != null) {
+      await lk.close();
+      return;
+    }
+    await mediasoup?.close();
+  }
+}
 
 /// Calls your authenticated application backend for a short-lived RTC token.
 /// The backend must authorize the room, identity and role before minting it.
@@ -108,7 +153,7 @@ class RtcClient {
   }
 
   /// Requests a token, connects to LiveKit, and publishes local media.
-  Future<RtcSession> connect({
+  Future<RtcSession> _connectLiveKit({
     required String roomName,
     required String participantName,
     String? participantIdentity,
@@ -182,6 +227,85 @@ class RtcClient {
     }
 
     return RtcSession(room: room, listener: listener, tokenResult: tokenResult);
+  }
+
+  /// Connects to a room. The backend selects the media plane automatically.
+  ///
+  /// The backend decides the media plane from [expectedSize]. LiveKit rooms
+  /// keep the existing token/budget flow; mediasoup rooms use Dart WebRTC
+  /// directly. Falls back to LiveKit if `/api/media/join` is unavailable.
+  Future<RtcCallSession> connect({
+    required String roomName,
+    required String participantName,
+    required int expectedSize,
+    String? participantIdentity,
+    String role = 'host',
+    String roomType = 'default',
+    bool publishCamera = true,
+    bool publishMicrophone = true,
+    bool requestPermissions = true,
+  }) async {
+    if (requestPermissions && (publishCamera || publishMicrophone)) {
+      final permissions = <Permission>[];
+      if (publishMicrophone) permissions.add(Permission.microphone);
+      if (publishCamera) permissions.add(Permission.camera);
+      final statuses = await permissions.request();
+      if (publishMicrophone && !statuses[Permission.microphone]!.isGranted) {
+        throw const RtcPermissionException('Microphone permission is required.');
+      }
+      if (publishCamera && !statuses[Permission.camera]!.isGranted) {
+        throw const RtcPermissionException('Camera permission is required.');
+      }
+    }
+
+    Map<String, dynamic>? decision;
+    try {
+      final headers = <String, String>{'Content-Type': 'application/json'};
+      final key = config.projectKey;
+      if (key != null) headers['Authorization'] = 'Bearer $key';
+      final response = await _http.post(
+        Uri.parse('${config.apiBase}/media/join'),
+        headers: headers,
+        body: jsonEncode(<String, dynamic>{
+          'roomName': roomName,
+          'participantName': participantName,
+          'expectedSize': expectedSize,
+        }),
+      );
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) decision = decoded;
+      }
+    } catch (_) {
+      // Older backends have no routing endpoint; stay on LiveKit.
+    }
+
+    if (decision != null && decision['plane'] == 'mediasoup') {
+      final signalUrl = decision['signalUrl']?.toString();
+      if (signalUrl == null || signalUrl.isEmpty) {
+        throw const RtcSdkException('mediasoup join response has no signalUrl.');
+      }
+      final ms = await RtcMediasoupSession.connect(
+        signalUrl: signalUrl,
+        roomId: decision['roomId']?.toString() ?? roomName,
+        displayName: decision['displayName']?.toString() ?? participantName,
+        publishAudio: publishMicrophone,
+        publishVideo: publishCamera,
+      );
+      return RtcCallSession.fromMediasoup(ms);
+    }
+
+    final session = await _connectLiveKit(
+      roomName: roomName,
+      participantName: participantName,
+      participantIdentity: participantIdentity,
+      role: role,
+      roomType: roomType,
+      publishCamera: publishCamera,
+      publishMicrophone: publishMicrophone,
+      requestPermissions: false,
+    );
+    return RtcCallSession.fromLiveKit(session);
   }
 
   /// Closes the underlying HTTP client. Call when the SDK client is no longer

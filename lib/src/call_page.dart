@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:livekit_client/livekit_client.dart';
 
 import 'client.dart';
 import 'config.dart';
+import 'mediasoup_session.dart';
 
 /// A ready-made call screen.
 ///
@@ -21,6 +23,7 @@ class RtcCallPage extends StatefulWidget {
     this.roomType = 'default',
     this.publishCamera = true,
     this.publishMicrophone = true,
+    this.expectedSize = 2,
     this.title = 'RTC call',
     this.onDisconnected,
     this.tokenProvider,
@@ -36,6 +39,10 @@ class RtcCallPage extends StatefulWidget {
   final String roomType;
   final bool publishCamera;
   final bool publishMicrophone;
+
+  /// Hints the control plane which media plane to use. Values above the
+  /// backend threshold (50) select mediasoup; smaller values select LiveKit.
+  final int expectedSize;
   final String title;
   final VoidCallback? onDisconnected;
   final RtcTokenProvider? tokenProvider;
@@ -47,7 +54,7 @@ class RtcCallPage extends StatefulWidget {
 
 class _RtcCallPageState extends State<RtcCallPage> {
   late final RtcClient _client;
-  RtcSession? _session;
+  RtcCallSession? _session;
   bool _busy = true;
   Object? _error;
 
@@ -71,6 +78,7 @@ class _RtcCallPageState extends State<RtcCallPage> {
       final session = await _client.connect(
         roomName: widget.roomName,
         participantName: widget.displayName,
+        expectedSize: widget.expectedSize,
         participantIdentity: widget.participantIdentity,
         role: widget.role,
         roomType: widget.roomType,
@@ -81,10 +89,13 @@ class _RtcCallPageState extends State<RtcCallPage> {
         unawaited(session.close());
         return;
       }
-      session.listener.on<RoomDisconnectedEvent>((_) {
-        widget.onDisconnected?.call();
-        if (mounted) Navigator.of(context).maybePop();
-      });
+      final lk = session.livekit;
+      if (lk != null) {
+        lk.listener.on<RoomDisconnectedEvent>((_) {
+          widget.onDisconnected?.call();
+          if (mounted) Navigator.of(context).maybePop();
+        });
+      }
       setState(() {
         _session = session;
         _busy = false;
@@ -117,7 +128,7 @@ class _RtcCallPageState extends State<RtcCallPage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          session == null ? widget.title : 'Room: ${session.room.name}',
+          session == null ? widget.title : 'Room: ${session.roomName}',
         ),
         actions: [
           if (session != null)
@@ -132,7 +143,7 @@ class _RtcCallPageState extends State<RtcCallPage> {
     );
   }
 
-  Widget _buildBody(RtcSession? session) {
+  Widget _buildBody(RtcCallSession? session) {
     if (_busy) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -161,7 +172,11 @@ class _RtcCallPageState extends State<RtcCallPage> {
     if (session == null) {
       return const Center(child: Text('Not connected.'));
     }
-    return _RtcCallView(session: session);
+    final lk = session.livekit;
+    if (lk != null) return _RtcCallView(session: lk);
+    final ms = session.mediasoup;
+    if (ms != null) return _MsCallView(session: ms);
+    return const Center(child: Text('Not connected.'));
   }
 }
 
@@ -278,6 +293,123 @@ class _RtcCallViewState extends State<_RtcCallView> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _MsCallView extends StatefulWidget {
+  const _MsCallView({required this.session});
+
+  final RtcMediasoupSession session;
+
+  @override
+  State<_MsCallView> createState() => _MsCallViewState();
+}
+
+class _MsCallViewState extends State<_MsCallView> {
+  final Map<String, RTCVideoRenderer> _renderers =
+      <String, RTCVideoRenderer>{};
+
+  RTCVideoRenderer _rendererFor(MsRemoteTrack track) {
+    final renderer = _renderers.putIfAbsent(track.id, () {
+      final r = RTCVideoRenderer();
+      unawaited(r.initialize());
+      return r;
+    });
+    final stream = track.stream;
+    if (stream != null) renderer.srcObject = stream;
+    return renderer;
+  }
+
+  @override
+  void dispose() {
+    for (final renderer in _renderers.values) {
+      unawaited(renderer.dispose());
+    }
+    _renderers.clear();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: widget.session.revision,
+      builder: (context, value, child) {
+        final tracks = widget.session.remoteTracks
+            .where((t) => t.kind == 'video')
+            .toList();
+        return Scaffold(
+          body: tracks.isEmpty
+              ? const Center(child: Text('Waiting for participants…'))
+              : GridView.builder(
+                  gridDelegate:
+                      const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                  ),
+                  padding: const EdgeInsets.all(8),
+                  itemCount: tracks.length,
+                  itemBuilder: (context, index) {
+                    final track = tracks[index];
+                    return ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (track.stream != null)
+                            RTCVideoView(_rendererFor(track))
+                          else
+                            const Center(
+                              child: Icon(Icons.person,
+                                  color: Colors.white54, size: 48),
+                            ),
+                          Positioned(
+                            left: 8,
+                            bottom: 8,
+                            child: Container(
+                              color: Colors.black54,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              child: Text(
+                                track.peerName,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+          bottomNavigationBar: BottomAppBar(
+            child: Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  IconButton(
+                    onPressed: widget.session.toggleAudio,
+                    icon: const Icon(Icons.mic),
+                    tooltip: 'Toggle microphone',
+                  ),
+                  IconButton(
+                    onPressed: widget.session.toggleVideo,
+                    icon: const Icon(Icons.videocam),
+                    tooltip: 'Toggle camera',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

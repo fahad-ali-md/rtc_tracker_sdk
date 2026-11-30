@@ -77,6 +77,7 @@ void main() {
       tokenProvider: issueToken,
       roomName: 'demo-room',
       displayName: 'Alice',
+      expectedSize: 2, // above the backend threshold selects the large-room plane
     ),
   ));
 }
@@ -104,12 +105,20 @@ print(result.minutesLeft);
 final session = await client.connect(
   roomName: 'demo-room',
   participantName: 'Alice',
+  expectedSize: 2,
 );
 
-// session.room, session.listener, session.tokenResult
+// session.plane is 'livekit' or 'mediasoup'; session.roomName is set for both.
+// For LiveKit rooms: session.livekit!.room / listener / tokenResult.
+// For large rooms: session.mediasoup!.remoteTracks / localVideoTrack.
 await session.close();
 client.close();
 ```
+
+`connect()` asks the backend `/media/join` endpoint which media plane to use.
+Small rooms stay on LiveKit; rooms whose `expectedSize` exceeds the server
+threshold are joined with the built-in WebRTC client. The decision is
+server-side and clients cannot force it.
 
 `authenticatedAppApi` above represents your own authenticated application client;
 the SDK does not create a public token endpoint or decide who may join. Your
