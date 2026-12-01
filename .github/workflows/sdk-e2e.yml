@@ -78,6 +78,7 @@ jobs:
               sdk: flutter
             integration_test:
               sdk: flutter
+            connectivity_plus_platform_interface: ^2.1.0
           EOF
           mkdir -p "$app_dir/integration_test" "$app_dir/test_driver"
           cp "$GITHUB_WORKSPACE/integration_test/mediasoup_e2e.dart" "$app_dir/integration_test/"

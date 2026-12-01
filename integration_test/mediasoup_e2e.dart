@@ -8,12 +8,19 @@
 //     --dart-define=RTC_PROJECT_KEY=... \
 //     --dart-define=RTC_ROOM=e2e-<run-id>
 
+import 'dart:async';
+
+import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:rtc_tracker_sdk/rtc_tracker_sdk.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  // The GitHub Linux runner has no system NetworkManager daemon. Connectivity
+  // is irrelevant to the routing assertion, while the native WebRTC plugin
+  // remains registered and performs the real signalling connection.
+  ConnectivityPlatform.instance = _ConnectedNetworkPlatform();
 
   testWidgets('project routing preserves billing regardless of expected size', (
     tester,
@@ -59,4 +66,15 @@ void main() {
       client.close();
     }
   });
+}
+
+class _ConnectedNetworkPlatform extends ConnectivityPlatform {
+  @override
+  Future<List<ConnectivityResult>> checkConnectivity() async => [
+    ConnectivityResult.wifi,
+  ];
+
+  @override
+  Stream<List<ConnectivityResult>> get onConnectivityChanged =>
+      Stream.value([ConnectivityResult.wifi]);
 }
