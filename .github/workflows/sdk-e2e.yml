@@ -36,7 +36,7 @@ jobs:
         run: |
           flutter --version
           flutter pub get
-          flutter analyze test/project_routing_e2e_test.dart
+          flutter analyze integration_test/mediasoup_e2e.dart
 
       - name: Create ephemeral test project
         id: project
@@ -54,27 +54,43 @@ jobs:
           echo "RTC_PROJECT_KEY=$key" >> "$GITHUB_ENV"
           echo "RTC_PROJECT_ID=$pid" >> "$GITHUB_ENV"
 
-      - name: Drive headless Chrome through the SDK
+      - name: Drive native Linux integration test through the SDK
         run: |
           set -euo pipefail
-          # Run this Flutter widget test in Chrome. Flutter's integration_test
-          # runner does not support web targets; this test needs only browser
-          # execution of the SDK signalling flow. Wrap Chrome so fake media
-          # flags are passed to the browser process.
-          real_chrome=$(command -v google-chrome || command -v chromium || command -v chromium-browser)
-          test -n "$real_chrome" || { echo "no chrome binary" >&2; exit 1; }
-          cat > /tmp/chrome-wrapper <<EOF
-          #!/usr/bin/env bash
-          exec "$real_chrome" \
-            --use-fake-device-for-media-stream \
-            --use-fake-ui-for-media-stream \
-            --autoplay-policy=no-user-gesture-required \
-            "\$@"
+          # Use Flutter's native Linux plugin registrant so WebRTC's
+          # MethodChannel is available during the SDK connect flow.
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang cmake ninja-build pkg-config libgtk-3-dev xvfb
+          app_dir="$(mktemp -d)"
+          flutter create --platforms=linux --project-name rtc_sdk_e2e "$app_dir"
+          cat > "$app_dir/pubspec.yaml" <<EOF
+          name: rtc_sdk_e2e
+          publish_to: none
+          environment:
+            sdk: ^3.13.5
+          dependencies:
+            flutter:
+              sdk: flutter
+            rtc_tracker_sdk:
+              path: "$GITHUB_WORKSPACE"
+          dev_dependencies:
+            flutter_test:
+              sdk: flutter
+            integration_test:
+              sdk: flutter
           EOF
-          chmod +x /tmp/chrome-wrapper
-          export CHROME_BIN=/tmp/chrome-wrapper
-          flutter test test/project_routing_e2e_test.dart \
-            -d chrome \
+          mkdir -p "$app_dir/integration_test" "$app_dir/test_driver"
+          cp "$GITHUB_WORKSPACE/integration_test/mediasoup_e2e.dart" "$app_dir/integration_test/"
+          cat > "$app_dir/test_driver/integration_test.dart" <<'EOF'
+          import 'package:integration_test/integration_test_driver_extended.dart';
+          Future<void> main() => integrationDriver();
+          EOF
+          cd "$app_dir"
+          flutter pub get
+          xvfb-run -a flutter drive \
+            --driver=test_driver/integration_test.dart \
+            --target=integration_test/mediasoup_e2e.dart \
+            -d linux \
             --dart-define=RTC_API_BASE="$API_BASE" \
             --dart-define=RTC_LIVEKIT_URL="$LIVEKIT_URL" \
             --dart-define=RTC_PROJECT_KEY="$RTC_PROJECT_KEY" \
