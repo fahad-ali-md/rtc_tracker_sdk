@@ -1,9 +1,9 @@
-name: Flutter SDK E2E (mediasoup)
+name: Flutter SDK E2E (project billing)
 
 # Dispatch-only device-adjacent test: headless Chrome with fake media devices
 # joins the LIVE production backend through the public Flutter SDK API. It
 # creates a short-lived project with the admin key, drives connect(expectedSize:60),
-# asserts session.plane == 'mediasoup', then disables the project. No server
+# asserts session.plane == 'livekit', then disables the project. No server
 # changes are made.
 on:
   workflow_dispatch:
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   e2e:
-    name: connect() → mediasoup plane
+    name: connect() → billed LiveKit plane
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

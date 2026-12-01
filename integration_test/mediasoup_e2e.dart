@@ -1,4 +1,4 @@
-// Headless-Chrome E2E: the public backend decides the plane from expectedSize.
+// Headless-Chrome E2E: billed project rooms retain LiveKit placement.
 // The workflow creates an ephemeral project and passes its key via dart-define.
 //
 //   flutter test integration_test/mediasoup_e2e.dart \
@@ -15,7 +15,7 @@ import 'package:rtc_tracker_sdk/rtc_tracker_sdk.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('connect() routes a large room to the mediasoup plane', (tester) async {
+  testWidgets('project routing preserves billing regardless of expected size', (tester) async {
     final apiBase = const String.fromEnvironment('RTC_API_BASE');
     final livekitUrl = const String.fromEnvironment('RTC_LIVEKIT_URL');
     final projectKey = const String.fromEnvironment('RTC_PROJECT_KEY');
@@ -32,7 +32,7 @@ void main() {
       ),
     );
 
-    late RtcCallSession session;
+    RtcCallSession? session;
     try {
       session = await client.connect(
         roomName: room,
@@ -42,13 +42,14 @@ void main() {
       );
 
       // The backend is the single source of truth for plane selection.
-      expect(session.plane, 'mediasoup');
-      expect(session.mediasoup, isNotNull);
-      expect(session.roomName, room);
+      expect(session.plane, 'livekit');
+      expect(session.livekit, isNotNull);
+      expect(session.roomName, endsWith(room));
 
       // Allow the signalling handshake and fake tracks to settle.
       await tester.pump(const Duration(seconds: 2));
     } finally {
+      await session?.close();
       client.close();
     }
   });

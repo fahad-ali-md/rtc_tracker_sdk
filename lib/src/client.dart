@@ -109,7 +109,13 @@ class RtcClient {
 
   /// Calls the application's token provider. Project-key authentication is
   /// retained for trusted test tools; production apps should use a provider.
-  Future<RtcTokenResult> requestToken(RtcTokenRequest request) async {
+  Future<RtcTokenResult> requestToken(RtcTokenRequest request) =>
+      _requestToken(request);
+
+  Future<RtcTokenResult> _requestToken(
+    RtcTokenRequest request, {
+    int? expectedSize,
+  }) async {
     final provider = tokenProvider;
     if (provider != null) {
       final result = await provider(request);
@@ -129,6 +135,8 @@ class RtcClient {
       headers: <String, String>{
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $projectKey',
+        if (expectedSize != null) 'X-RTC-Routing': '1',
+        if (expectedSize != null) 'X-RTC-Expected-Size': '$expectedSize',
       },
       body: jsonEncode(request.toJson()),
     );
@@ -267,7 +275,7 @@ class RtcClient {
 
     // Request through the existing trusted provider first. Its signed token
     // defines the canonical project room; no project secret goes to /media/join.
-    final issuedToken = await requestToken(
+    final issuedToken = await _requestToken(
       RtcTokenRequest(
         roomName: roomName,
         participantName: participantName,
@@ -275,6 +283,7 @@ class RtcClient {
         role: role,
         roomType: roomType,
       ),
+      expectedSize: expectedSize,
     );
     final response = await _http
         .post(
