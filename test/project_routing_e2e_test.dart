@@ -12,51 +12,47 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rtc_tracker_sdk/rtc_tracker_sdk.dart';
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-
-  testWidgets('project routing preserves billing regardless of expected size', (
-    tester,
-  ) async {
-    final apiBase = const String.fromEnvironment('RTC_API_BASE');
-    final livekitUrl = const String.fromEnvironment('RTC_LIVEKIT_URL');
-    final projectKey = const String.fromEnvironment('RTC_PROJECT_KEY');
-    final room = const String.fromEnvironment(
-      'RTC_ROOM',
-      defaultValue: 'sdk-e2e',
-    );
-
-    assert(apiBase.isNotEmpty, 'RTC_API_BASE dart-define required');
-    assert(projectKey.isNotEmpty, 'RTC_PROJECT_KEY dart-define required');
-
-    final client = RtcClient(
-      RtcConfiguration(
-        apiBase: apiBase,
-        livekitUrl: livekitUrl,
-        projectKey: projectKey,
-      ),
-    );
-
-    RtcCallSession? session;
-    try {
-      session = await client.connect(
-        roomName: room,
-        participantName: 'sdk-e2e',
-        expectedSize: 60,
-        requestPermissions: false,
-        publishCamera: false,
-        publishMicrophone: false,
+  test(
+    'project routing preserves billing regardless of expected size',
+    () async {
+      final apiBase = const String.fromEnvironment('RTC_API_BASE');
+      final livekitUrl = const String.fromEnvironment('RTC_LIVEKIT_URL');
+      final projectKey = const String.fromEnvironment('RTC_PROJECT_KEY');
+      final room = const String.fromEnvironment(
+        'RTC_ROOM',
+        defaultValue: 'sdk-e2e',
       );
 
-      // The backend is the single source of truth for plane selection.
-      expect(session.plane, 'livekit');
-      expect(session.livekit, isNotNull);
-      expect(session.roomName, endsWith(room));
+      assert(apiBase.isNotEmpty, 'RTC_API_BASE dart-define required');
+      assert(projectKey.isNotEmpty, 'RTC_PROJECT_KEY dart-define required');
 
-      // Allow the signalling handshake and fake tracks to settle.
-      await tester.pump(const Duration(seconds: 2));
-    } finally {
-      await session?.close();
-      client.close();
-    }
-  });
+      final client = RtcClient(
+        RtcConfiguration(
+          apiBase: apiBase,
+          livekitUrl: livekitUrl,
+          projectKey: projectKey,
+        ),
+      );
+
+      RtcCallSession? session;
+      try {
+        session = await client.connect(
+          roomName: room,
+          participantName: 'sdk-e2e',
+          expectedSize: 60,
+          requestPermissions: false,
+          publishCamera: false,
+          publishMicrophone: false,
+        );
+
+        // The backend is the single source of truth for plane selection.
+        expect(session.plane, 'livekit');
+        expect(session.livekit, isNotNull);
+        expect(session.roomName, endsWith(room));
+      } finally {
+        await session?.close();
+        client.close();
+      }
+    },
+  );
 }
