@@ -9,9 +9,12 @@
 //     --dart-define=RTC_ROOM=e2e-<run-id>
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/widgets.dart';
 import 'package:rtc_tracker_sdk/rtc_tracker_sdk.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+
   test(
     'project routing preserves billing regardless of expected size',
     () async {
