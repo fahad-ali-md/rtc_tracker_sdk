@@ -39,6 +39,8 @@ void main() {
         participantName: 'sdk-e2e',
         expectedSize: 60,
         requestPermissions: false,
+        publishCamera: false,
+        publishMicrophone: false,
       );
 
       // The backend is the single source of truth for plane selection.
