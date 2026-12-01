@@ -36,7 +36,7 @@ jobs:
         run: |
           flutter --version
           flutter pub get
-          flutter analyze integration_test/mediasoup_e2e.dart
+          flutter analyze test/project_routing_e2e_test.dart
 
       - name: Create ephemeral test project
         id: project
@@ -57,10 +57,10 @@ jobs:
       - name: Drive headless Chrome through the SDK
         run: |
           set -euo pipefail
-          # flutter test runs the integration test file IN the browser (flutter
-          # drive's old test_driver entry point runs it on the host VM and
-          # rejects imports of dart:ui / package:flutter). Wrap Chrome so fake
-          # media flags are passed to the browser process.
+          # Run this Flutter widget test in Chrome. Flutter's integration_test
+          # runner does not support web targets; this test needs only browser
+          # execution of the SDK signalling flow. Wrap Chrome so fake media
+          # flags are passed to the browser process.
           real_chrome=$(command -v google-chrome || command -v chromium || command -v chromium-browser)
           test -n "$real_chrome" || { echo "no chrome binary" >&2; exit 1; }
           cat > /tmp/chrome-wrapper <<EOF
@@ -73,7 +73,7 @@ jobs:
           EOF
           chmod +x /tmp/chrome-wrapper
           export CHROME_BIN=/tmp/chrome-wrapper
-          flutter test integration_test/mediasoup_e2e.dart \
+          flutter test test/project_routing_e2e_test.dart \
             -d chrome \
             --dart-define=RTC_API_BASE="$API_BASE" \
             --dart-define=RTC_LIVEKIT_URL="$LIVEKIT_URL" \
