@@ -130,16 +130,18 @@ class RtcClient {
         'Configure a tokenProvider that calls your application backend.',
       );
     }
-    final response = await _http.post(
-      config.tokenEndpoint,
-      headers: <String, String>{
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $projectKey',
-        if (expectedSize != null) 'X-RTC-Routing': '1',
-        if (expectedSize != null) 'X-RTC-Expected-Size': '$expectedSize',
-      },
-      body: jsonEncode(request.toJson()),
-    );
+    final response = await _http
+        .post(
+          config.tokenEndpoint,
+          headers: <String, String>{
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $projectKey',
+            if (expectedSize != null) 'X-RTC-Routing': '1',
+            if (expectedSize != null) 'X-RTC-Expected-Size': '$expectedSize',
+          },
+          body: jsonEncode(request.toJson()),
+        )
+        .timeout(const Duration(seconds: 15));
 
     final body = response.body;
     final int status = response.statusCode;
@@ -194,30 +196,42 @@ class RtcClient {
     final room = Room(roomOptions: roomOptions);
     final listener = room.createListener();
 
+    // Opening the camera is slow, so do it while the room connects. ignore()
+    // keeps an early failure from going unhandled; the await below still throws.
+    final Future<LocalVideoTrack?> camera = publishCamera
+        ? LocalVideoTrack.createCameraTrack(
+            roomOptions.defaultCameraCaptureOptions,
+          )
+        : Future<LocalVideoTrack?>.value();
+    camera.ignore();
+    LocalAudioTrack? audio;
+
     try {
-      await room.connect(
-        config.livekitUrl.toString(),
-        tokenResult.token,
-        connectOptions: connectOptions,
-      );
+      await room
+          .connect(
+            config.livekitUrl.toString(),
+            tokenResult.token,
+            connectOptions: connectOptions,
+          )
+          .timeout(const Duration(seconds: 15));
 
       final local = room.localParticipant;
       if (local == null) {
         throw const RtcSdkException('No local participant after connecting.');
       }
       if (publishMicrophone) {
-        final audio = await LocalAudioTrack.create(
+        audio = await LocalAudioTrack.create(
           roomOptions.defaultAudioCaptureOptions,
         );
         await local.publishAudioTrack(audio);
       }
-      if (publishCamera) {
-        final video = await LocalVideoTrack.createCameraTrack(
-          roomOptions.defaultCameraCaptureOptions,
-        );
-        await local.publishVideoTrack(video);
-      }
+      final video = await camera;
+      if (video != null) await local.publishVideoTrack(video);
     } catch (error) {
+      // A track that never got published is not released by the room. Not
+      // awaited: a camera that is still opening must not delay the error.
+      camera.then((track) async => track?.stop()).ignore();
+      audio?.stop().ignore();
       try {
         await RtcSession(
           room: room,
